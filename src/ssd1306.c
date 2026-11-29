@@ -251,7 +251,7 @@ void ssd1306_page_clear(ssd1306_pages_t page){
 
 /**
 * @fn void ssd1306_display_clear(void)
-* @brief Clears the entire screen
+* @brief Clears the entire screen and reset the offset cursor
 * 
 * @warning 
 * Use this function only when the SSD1306 has been set to page mapping mode
@@ -265,6 +265,18 @@ void ssd1306_display_clear(void){
 		ssd1306_page_clear(page);
 	}
 	ssd1306_set_page_offset(S1306_PAGE0, 0);
+}
+
+/**
+* @fn void ssd1306_display_off(void)
+* @brief Turns off the display
+* 
+* @return void
+*/
+void ssd1306_display_off(void)
+{
+	uint8_t cmd_packet[] = {S1306_DISP_OFF};
+	ssd1306_i2c_write(cmd_packet, sizeof(cmd_packet)/sizeof(uint8_t));
 }
 
 /**
@@ -508,6 +520,8 @@ void ssd1306_set_v_addressing_mode(){
  * Plots
  */
 
+#if S1306_USING_FPU
+
 /**
 * @fn void ssd1306_static_horizontal_bar(uint8_t at_page, uint32_t x_start_loc, uint32_t x_bar_len, double percent_fill)
 * @brief Prints a horizontal bar filled at a given percentage
@@ -547,6 +561,8 @@ void ssd1306_static_horizontal_bar(ssd1306_pages_t at_page, uint32_t x_start_loc
 		}
 	}
 }
+
+#endif
 
 #if SSD1306_SYMBOLS_FONT
 

@@ -21,9 +21,11 @@
 #include <stdint.h>
 
 #define	S1306_SLAVE_ADDR			0x3C		///! 7 bits long address 011110(SAO). SAO bit may be 0 o 1. Default slave address for SSD1306 OLED display is 0x3C
-#define USING_128X64_OLED			1			///! OLED Display maximum height (in pages). For a 128x32 is set to 4 and for 128x64 it's 8
+#define S1306_USING_128X64_OLED		1			///! OLED Display maximum height (in pages). For a 128x32 is set to 4 and for 128x64 it's 8
+#define S1306_USING_FPU				0			///! This is mainly for LKMs or a device that can't support double/float
+#define S1306_NOP					0x00,0xE3	///! No operation command. This is a duplicate for user app usage
 
-#if USING_128X64_OLED
+#if S1306_USING_128X64_OLED
 	typedef enum {
 		S1306_PAGE0,
 		S1306_PAGE1,
@@ -56,6 +58,7 @@ void ssd1306_device_startup(uint32_t const slave_addr, i2c_write_fn writer_fn, i
 void ssd1306_set_page_offset(ssd1306_pages_t page, uint8_t column_addr);
 void ssd1306_page_clear(ssd1306_pages_t page);
 void ssd1306_display_clear(void);
+void ssd1306_display_off(void);
 void ssd1306_print_ascii(uint8_t ascii_char);
 void ssd1306_print_text(uint8_t *text, uint8_t en_page_change);
 
@@ -64,7 +67,9 @@ void ssd1306_display_all_on_test(void);
 void ssd1306_display_resume(void);
 
 ///! Graphics
+#if S1306_USING_FPU
 void ssd1306_static_horizontal_bar(ssd1306_pages_t at_page, uint32_t x_start_loc, uint32_t x_bar_len, double percent_fill);
+#endif
 void ssd1306_print_symbol(ssd1306_symbols_t ssd_symbol, ssd1306_pages_t at_page, uint32_t x_loc);
 void ssd1306_scroll_enable(void);
 void ssd1306_scroll_disable(void);
