@@ -16,6 +16,15 @@
 #include "ssd1306.h"
 #include "ssd_fonts.h"
 
+/**
+ * If the Co bit is set as logic “0”, the transmission of the following information will contain
+ * data bytes only.
+ * The D/C# bit determines the next data byte is acted as a command or a data. If the D/C# bit is
+ * set to logic “0”, it defines the following data byte as a command else it's data to be stored at the GDDRAM
+ *
+ * Sends a control byte before each data/command byte. Control byte is formed as C0-D/C-000000 (0x80)
+ */
+
 ///! Commands sent continuously.Packet: (Control byte - Command byte)
 #define S1306_DISP_OFF				0x80,0xAE	///! Fundamental command. Set display off (sleep mode)
 #define S1306_DISP_CLK_DIV_RATIO	0x80,0xD5 	///! Timing & Driving scheme. This is a double command (0xD5 Command + Data)
@@ -30,6 +39,13 @@
 #define S1306_START_PAGE_ADDR		0x80,0xB0	///! Addressing setting. Set start page address at Page 0. Only page addressing mode
 #define S1306_NORMAL_MODE 			0x80,0xA6	///! Fundamental command. Set display in normal mode (positive logic)
 #define S1306_DISP_ALL_ON_DIS 		0x80,0xA4 	///! Fundamental command. Disable entire display ON, depends on RAM content
+#define S1306_DISP_ALL_ON_EN 		0x80,0xA5 	///! Fundamental command. Forces the entire display ON, regardless of RAM content
+#define S1306_SCROLL_EN				0x80,0x2F	///! Fundamental command. Enables scroll motion. Must be called after configuring the scroll setup (0x29/0x2A)
+#define S1306_SCROLL_DIS			0x80,0x2E	///! Fundamental command. Disables scroll motion. RAM data needs to be rewritten
+#define S1306_CONT_VERT_RH_SCROLL	0x29		///! Continuous vertical and right horizontal scroll
+#define S1306_CONT_VERT_LH_SCROLL	0x2A		///! Continuous vertical and left horizontal scroll
+#define S1306_CONT_HORZ_R_SCROLL	0x26		///! Continuous right horizontal scroll
+#define S1306_CONT_HORZ_L_SCROLL	0x27		///! Continuous left horizontal scroll
 #define S1306_SEGMNT_NO_REMAP 		0x80,0xA0	///! Hardware configuration. Column address 127 is mapped to SEG0
 #define S1306_COM_SCAN_DIR 			0x80,0xC0	///! Hardware configuration. Normal mode
 #define S1306_SET_COM_PINS 			0x80,0xDA	///! Hardware configuration. This is a double command (0xDA Command + Data)
@@ -91,6 +107,21 @@ static uint8_t ssd1306_init_cfg[] = {
 								S1306_VCOM_DESELECT,S1306_VCOM_DESELECT_VAL,
 								S1306_DISP_ON};	///! Last command
 
+/**
+* @fn static void ssd1306_i2c_write(uint8_t *data, uint32_t bytes)
+* @brief SSD1306 HAL I2C write function
+* @details
+* This is the SSD1306 I2C write function regardless of the hardware
+*
+* @warning
+* This function must NOT be called by the end user
+* ssd1306_device_startup() function must be called first so the SSD1306 device abstraction
+* has a valid I2C write function
+*
+* @param data point to a buffer of I2C frames
+* @param bytes number of bytes to be written
+* @return void
+*/
 static void ssd1306_i2c_write(uint8_t *data, uint32_t bytes){
 	ssd1306_device.i2c_write(
 		ssd1306_device.slave_addr,
@@ -99,6 +130,25 @@ static void ssd1306_i2c_write(uint8_t *data, uint32_t bytes){
 	);
 }
 
+/**
+* @fn static void ssd1306_gddr_write(uint8_t pixel){
+* @brief RAM's DATA writer function
+* @details
+* This function allows to write data to the graphic RAM in order to plot the screen
+* The pixel argument is actually the column to be plot at a given row/page coordinate
+* Since there are 8 pages and each page is 8 bits height we have a total of 64 bits of height
+* In normal mode a '1' will turn ON the pixel and a '0' will turn it OFF
+*
+* For instance 0xFF will turn ON all 8 vertical pixels in a given row/page if the
+* display is in page mode and normal mode
+*
+* @warning
+* This function must NOT be called by the end user but
+* must be use by graphic functions for plotting such as ssd1306_page_clear()
+*
+* @param pixel Column to be plot
+* @return void
+*/
 static void ssd1306_gddr_write(uint8_t pixel){
 	uint8_t data[] = {S1306_CMD_END_2RAM, pixel};
 	ssd1306_i2c_write(data, sizeof(data)/sizeof(uint8_t));
@@ -201,7 +251,7 @@ void ssd1306_page_clear(ssd1306_pages_t page){
 
 /**
 * @fn void ssd1306_display_clear(void)
-* @brief Clears the entire screen
+* @brief Clears the entire screen and reset the offset cursor
 * 
 * @warning 
 * Use this function only when the SSD1306 has been set to page mapping mode
@@ -215,6 +265,18 @@ void ssd1306_display_clear(void){
 		ssd1306_page_clear(page);
 	}
 	ssd1306_set_page_offset(S1306_PAGE0, 0);
+}
+
+/**
+* @fn void ssd1306_display_off(void)
+* @brief Turns off the display
+* 
+* @return void
+*/
+void ssd1306_display_off(void)
+{
+	uint8_t cmd_packet[] = {S1306_DISP_OFF};
+	ssd1306_i2c_write(cmd_packet, sizeof(cmd_packet)/sizeof(uint8_t));
 }
 
 /**
@@ -262,9 +324,203 @@ void ssd1306_print_text(uint8_t *text, uint8_t en_page_change){
 	}
 }
 
+
+/**
+ * Tests
+ */
+
+/**
+* @fn void ssd1306_display_all_on_test(void)
+* @brief Turns the entire display ON
+* @details
+* Turns ON the entire display regardless of the RAM's DATA content
+* Useful for testing the display integrity
+*
+* @return void
+*/
+void ssd1306_display_all_on_test(void){
+	uint8_t cmd_packet[] = {S1306_DISP_ALL_ON_EN};
+	ssd1306_i2c_write(cmd_packet, sizeof(cmd_packet)/sizeof(uint8_t));
+}
+
+/**
+* @fn void ssd1306_display_resume(void)
+* @brief Resets the display's driver mode
+* @details
+* Returns the display in its normal mode turning the driver ON and OFF
+* depending on its RAM's DATA content
+*
+* @return void
+*/
+void ssd1306_display_resume(void){
+	uint8_t cmd_packet[] = {S1306_DISP_ALL_ON_DIS};
+	ssd1306_i2c_write(cmd_packet, sizeof(cmd_packet)/sizeof(uint8_t));
+}
+
 /**
  * Graphics
  */
+
+/**
+* @fn void ssd1306_scroll_enable(void)
+* @brief Enables display's scroll motion
+* @details
+* Starts the motion of scrolling being only horizontal or vertical and horizontal.
+* Only one scroll motion can be selected
+*
+* @return void
+*/
+void ssd1306_scroll_enable(void){
+	uint8_t cmd_packet[] = {S1306_SCROLL_EN};
+	ssd1306_i2c_write(cmd_packet, sizeof(cmd_packet)/sizeof(uint8_t));
+}
+
+/**
+* @fn void ssd1306_inverse_display_mode(void)
+* @brief Disables display's scroll motion
+* @details
+* Stops the scrolling motion. RAM's DATA must be rewritten or cleared.
+*
+* @return void
+*/
+void ssd1306_scroll_disable(void){
+	uint8_t cmd_packet[] = {S1306_SCROLL_DIS};
+	ssd1306_i2c_write(cmd_packet, sizeof(cmd_packet)/sizeof(uint8_t));
+}
+
+/**
+* @fn void  ssd1306_vh_cont_scroll_setup(ssd1306_pages_t start_page, ssd1306_pages_t end_page, ssd1306_frame_int_t frame_int, uint8_t v_scroll_offs, ssd1306_horz_side_scroll_t h_scroll)
+* @brief Configures the display in vertical and horizontal continuous scroll
+* @details
+* Configures the display in vertical and horizontal scroll motion. At every frame_int interval
+* the RAM data will be scrolled 1 row and 1 column in the selected direction (h_scroll) being
+* to the horizontal left or to the horizontal right. Vertical scroll is always up regardless of remap.
+*
+* The start and end of page scrolling limit the area in which RAM data is scrolled. Not the entire
+* screen area must be scrolled.
+*
+* @warning
+* There is no vertical continuous scroll. It will always scroll 1 column per frame frequency
+* Scroll must be disabled before editing RAM with new data since it will corrupt it's content
+*
+* @param start_page 	Start of page scroll. Use ssd1306_pages_t type
+* @param end_page 		End of page scroll. Use ssd1306_pages_t type
+* @param frame_int 		Frame interval or update frequency. Use ssd1306_frame_int_t type
+* @param v_scroll_offs	Vertical scroll offset
+* @param h_scroll 		Horizontal scroll direction, can be left or right. Use ssd1306_horz_side_scroll_t type
+* @return void
+*/
+
+void ssd1306_vh_cont_scroll_setup(ssd1306_pages_t start_page, ssd1306_pages_t end_page,
+		ssd1306_frame_int_t frame_int, uint8_t v_scroll_offs, ssd1306_horz_side_scroll_t h_scroll)
+{
+	uint8_t dummy_byte = 0x00;
+	uint8_t side_scroll_cmd;
+
+	if(h_scroll == RH_SCROLL_EN)
+		side_scroll_cmd = S1306_CONT_VERT_RH_SCROLL;
+	else{
+		side_scroll_cmd = S1306_CONT_VERT_LH_SCROLL;
+	}
+
+	uint8_t cmd_packet[] = {
+			0x80,side_scroll_cmd,
+			0x80,dummy_byte,
+			0x80,start_page,
+			0x80,(uint8_t) frame_int,
+			0x80,end_page,
+			0x80,v_scroll_offs,
+	};
+	ssd1306_i2c_write(cmd_packet, sizeof(cmd_packet)/sizeof(uint8_t));
+}
+
+/**
+* @fn void  ssd1306_h_cont_scroll_setup(ssd1306_pages_t start_page, ssd1306_pages_t end_page, ssd1306_frame_int_t frame_int, ssd1306_horz_side_scroll_t h_scroll)
+* @brief Configures the display in horizontal continuous scroll
+* @details
+* Configures the display in horizontal scroll motion. At every frame_int interval
+* the RAM data will be scrolled 1 column in the selected direction (h_scroll) being
+* to the horizontal left or to the horizontal right.
+*
+* The start and end of page scrolling limit the area in which RAM data is scrolled. Not the entire
+* screen area must be scrolled.
+*
+* @warning
+* Scroll must be disabled before editing RAM with new data since it will corrupt it's content
+*
+* @param start_page 	Start of page scroll. Use ssd1306_pages_t type
+* @param end_page 		End of page scroll. Use ssd1306_pages_t type
+* @param frame_int 		Frame interval or update frequency. Use ssd1306_frame_int_t type
+* @param h_scroll 		Horizontal scroll direction, can be left or right. Use ssd1306_horz_side_scroll_t type
+* @return void
+*/
+void ssd1306_h_cont_scroll_setup(ssd1306_pages_t start_page, ssd1306_pages_t end_page, ssd1306_frame_int_t frame_int, ssd1306_horz_side_scroll_t h_scroll){
+	uint8_t side_scroll_cmd = (h_scroll == RH_SCROLL_EN) ? S1306_CONT_HORZ_R_SCROLL : S1306_CONT_HORZ_L_SCROLL;
+
+	///! Hard coded values are dummy bytes
+	uint8_t cmd_packet[] = {
+			0x80,side_scroll_cmd,
+			0x80,0x00,
+			0x80,start_page,
+			0x80,(uint8_t) frame_int,
+			0x80, end_page,
+			0x80,0x00,
+			0x80,0xFF,
+	};
+	ssd1306_i2c_write(cmd_packet, sizeof(cmd_packet)/sizeof(uint8_t));
+}
+
+/**
+* @fn void ssd1306_inverse_display_mode(void)
+* @brief Inverts the display pixels "ON" state based on RAM's data content
+* @details
+* If inverse mode is set a '0' bit in RAM will turn "ON" a pixel and a '1' bit will turn it "OFF".
+* This function is useful for inverting plots
+*
+* @return void
+*/
+void ssd1306_inverse_display_mode(){
+	uint8_t cmd_packet[] = {
+		0x80, 0xA7
+	};
+	ssd1306_i2c_write(cmd_packet, sizeof(cmd_packet)/sizeof(uint8_t));
+}
+
+/**
+* @fn void ssd1306_normal_display_mode(void)
+* @brief Resets the display pixels "ON" state based on RAM's data content
+* @details
+* If normal mode is set a '0' bit in RAM will turn "OFF" a pixel and a '1' bit will turn it "ON".
+* This is the default behaviour
+*
+* @return void
+*/
+void ssd1306_normal_display_mode(){
+	uint8_t cmd_packet[] = {
+		0x80, 0xA6
+	};
+	ssd1306_i2c_write(cmd_packet, sizeof(cmd_packet)/sizeof(uint8_t));
+}
+
+///! Do not use for now
+void ssd1306_set_v_addressing_mode(){
+	uint8_t cmd_packet[] = {S1306_MEM_ADDR_MODE,
+			0x80,0x01,
+			0x80,0x21,
+			0x80,0x00,
+			0x80,0x7F,
+			0x80,0x22,
+			0x80,0x00,
+			0x80,0x07
+	};
+	ssd1306_i2c_write(cmd_packet, sizeof(cmd_packet)/sizeof(uint8_t));
+}
+
+/*
+ * Plots
+ */
+
+#if S1306_USING_FPU
 
 /**
 * @fn void ssd1306_static_horizontal_bar(uint8_t at_page, uint32_t x_start_loc, uint32_t x_bar_len, double percent_fill)
@@ -305,6 +561,8 @@ void ssd1306_static_horizontal_bar(ssd1306_pages_t at_page, uint32_t x_start_loc
 		}
 	}
 }
+
+#endif
 
 #if SSD1306_SYMBOLS_FONT
 
